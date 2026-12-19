@@ -1,336 +1,170 @@
-# EvoDG: Temporally Evolving Dual-View Graph Learning for EEG Classification
+# EvoDG — Evolving Dual-View Graph learning for EEG classification
 
-EvoDG is a deep learning framework for EEG-based cognitive state classification using **temporally evolving dual-view brain graphs**. The model jointly learns temporal and frequency representations of raw EEG signals and dynamically constructs shared and view-specific functional connectivity graphs across successive temporal windows.
+Research implementation of the temporally evolving shared–specific graph and
+node-level dual-view fusion model. This release reorganises the revised
+experiments for binary pre-/post-hazard-cue EEG classification and a separate
+FACED emotion-recognition benchmark. The task is discrimination of
+cue-associated EEG states; it is not a direct measurement of situation
+awareness or a validated online safety monitor.
 
-The framework was developed for investigating EEG responses during human hazard perception in collaborative autonomous vehicle scenarios. The current implementation accepts raw EEG segments with a default shape of:
-
-```text
-[batch_size, 100, 19]
-```
-
-where each sample contains 100 temporal samples from 19 EEG channels.
-
-## Overview
-
-EvoDG consists of five main stages:
-
-```text
-Raw EEG [B, T, C]
-       │
-       ├─────────────────────┐
-       │                     │
-Temporal View          Frequency View
-Multi-scale Conv       Local Band Power
-       │                     │
-       └──────────┬──────────┘
-                  │
-        Temporal Windowing
-                  │
-       ┌──────────┴──────────┐
-       │                     │
- Temporal Graph        Frequency Graph
-       │                     │
-       └──── Shared–Specific ┘
-          Graph Learning
-                  │
-        Dynamic Graph GCN
-                  │
-        Node-Level Fusion
-                  │
-        Channel Attention
-                  │
-             BiGRU
-                  │
-       Attention Pooling
-                  │
-           Classification
-```
-
-Rather than assuming a fixed EEG connectivity structure, EvoDG learns connectivity separately for successive temporal windows. A shared graph captures connectivity common to the temporal and frequency representations, while branch-specific residual graphs capture complementary information associated with each representation.
-
----
-
-## Repository Structure
-
-The core implementation contains three Python files:
+## Repository layout
 
 ```text
 EvoDG/
-│
-├── dataloader_5folds.py
-├── EEGEvoDualGraphGRU.py
-├── train_eeg_evo_dual_graph.py
-│
-└── Data/
-    └── spilit_longer_loop.mat
+├── models/                        # full EvoDG, Lite, controlled variants, baselines
+├── training/                      # validation-based training, split and checkpoint engine
+├── experiments/
+│   ├── controlled_ablations/      # channel masks, view, graph factorial, fusion, recurrence
+│   ├── sensitivity/               # graph and FFT sensitivity (fixed final epoch)
+│   ├── loss_analysis/             # objective weights, curves, gradient and graph diagnostics
+│   ├── graph_evolution/           # M9 gate/order experiments and cue-relative analysis
+│   └── sanity_checks/             # band power–SVM and shuffled-label control
+├── faced/                         # separate EmT pipeline adapters and cost benchmark
+├── Data/                         # place approved MAT exports here
+├── scripts/                      # all-horizon launcher and class-count audit
+├── docs/                         # data schema, provenance and release checks
+├── tests/                        # synthetic data audit test
+├── run.py
+└── requirements.txt
 ```
 
-### `dataloader_5folds.py`
+## Installation
 
-This file implements the EEG data loading pipeline for the predefined five-fold dataset.
-
-Its main components are:
-
-* loading MATLAB `.mat` EEG data;
-* selecting training and testing data for each fold;
-* selecting car, drone, or combined experimental conditions;
-* converting EEG sequences to PyTorch tensors; and
-* constructing PyTorch `DataLoader` objects.
-
-
-### `EEGEvoDualGraphGRU.py`
-
-This file contains the main **EvoDG architecture** and its associated loss functions.
-
-The primary model class is:
-
-```python
-EEGEvoDualGraphGRU
-```
-
-## `train_eeg_evo_dual_graph.py`
-
-This file provides the complete training and evaluation pipeline.
-
-It performs:
-
-* model initialisation;
-* five-fold cross-validation;
-* AdamW optimisation;
-* cosine learning-rate scheduling;
-* gradient clipping;
-* multi-objective EvoDG loss calculation;
-* Accuracy evaluation;
-* Macro-F1 evaluation;
-* best-epoch selection;
-* prediction logging; and
-* cross-fold performance aggregation.
-
-The current default training configuration is approximately:
-
-```python
-feature_dim = 19
-seq_len = 100
-num_classes = 2
-
-batch_size = 128
-learning_rate = 1e-3
-weight_decay = 1e-4
-num_epochs = 100
-
-grad_clip = 1.0
-```
-
-The optimiser is AdamW:
-
-```python
-optimizer = torch.optim.AdamW(
-    model.parameters(),
-    lr=1e-3,
-    weight_decay=1e-4
-)
-```
-
-with cosine annealing:
-
-```python
-CosineAnnealingLR(
-    optimizer,
-    T_max=num_epochs,
-    eta_min=1e-5
-)
-```
-
----
-
-## Requirements
-
-The implementation requires Python and the following major packages:
-
-```text
-Python >= 3.9
-PyTorch
-PyTorch Geometric
-NumPy
-SciPy
-scikit-learn
-```
-
-Example installation:
+Python 3.10 or later is recommended. Use a PyTorch/CUDA installation compatible
+with your GPU and torch-geometric, then install the common requirements:
 
 ```bash
-pip install numpy scipy scikit-learn
-pip install torch
-pip install torch-geometric
+python -m pip install -r requirements.txt
+python run.py --help
 ```
 
-PyTorch and PyTorch Geometric should preferably be installed according to the CUDA version available on the target machine.
+The native EvoBrain backend additionally needs a CUDA-compatible mamba-ssm
+installation. EISATC requires original helper modules not included in the
+available source files (see [baseline dependencies](docs/BASELINES.md)).
+The package was checked for Python syntax and audited using a synthetic MAT
+fixture; full GPU training must be tested in the target environment.
 
----
+## 1. Local dataset
 
+Use the three processed MAT files described in [Data format](docs/DATA_FORMAT.md).
+The intended outer protocol is five held-out participant groups. For the main
+deep-learning comparisons, use 50 epochs, three seeds per fold, and choose
+checkpoints by inner-validation accuracy. The outer test is evaluated after
+selection. The default inner split is an ordered 20% suffix of the outer
+training partition, not a verified participant-wise validation split without
+additional boundary metadata.
 
-### Configure the experiment
-
-Open:
-
-```text
-train_eeg_evo_dual_graph.py
-```
-
-and specify the required experimental condition.
-
-For ground-vehicle EEG:
-
-```python
-car_drone_ind = 1
-```
-
-For aerial-vehicle EEG:
-
-```python
-car_drone_ind = 2
-```
-
-Training hyperparameters can also be changed directly in the configuration section.
-
-### Train the model
-
-Run:
+Use the root launcher rather than moving modules or editing import paths.
+Relative data/output paths are resolved from the repository root. Test the
+partitions first:
 
 ```bash
-python train_eeg_evo_dual_graph.py
+python run.py train-evodg --model EvoDG --mat-file Data/spilit_full_loop.mat --car-drone-ind 1 2 --audit-only
 ```
 
-The script automatically executes all five folds:
-
-```text
-Fold 1
-Fold 2
-Fold 3
-Fold 4
-Fold 5
+One-fold smoke test (separate output path):
+```bash
+python run.py train-evodg --model EvoDG --mat-file Data/spilit_full_loop.mat --car-drone-ind 1 --folds 1 --num-repeats 1 --num-epochs 2 --batch-size 8 --device cuda:0 --output-dir results/smoke --resume
 ```
 
-For each epoch it reports training loss, training accuracy, test accuracy, Macro-F1, and the major graph regularisation terms.
+## 2. Main comparisons
 
-### 4. Results
-
-After training, the script generates two output files:
-
-```text
-evo_dual_graph_gru_cross_validation_results.txt
-evo_dual_graph_gru_pred_lab.txt
+Full EvoDG (not Lite):
+```bash
+python run.py train-evodg --model EvoDG --mat-file Data/spilit_full_loop.mat --interval 0-4s --car-drone-ind 1 2 --sfreq 50 --num-epochs 50 --num-repeats 3 --device cuda:0 --output-dir results/evodg --resume
 ```
 
-The first records fold-level and overall classification performance.
+All three time horizons, both scenarios:
+```bash
+bash scripts/run_all_horizons.sh train-evodg --device cuda:0
+bash scripts/run_all_horizons.sh train-baselines --device cuda:0 --models LSTM BiLSTM GRU BiGRU EEGNet EmT EMOD DTFPNet EvoBrain
+```
+Once EISATC helpers are installed, add EISATC to the model list.
+Set `BOUNDARY_DIR=/path/to/verified_cutoffs` before invoking the launcher
+to pass a different verified boundary JSON for each MAT export.
 
-The second stores predictions and corresponding ground-truth labels for subsequent statistical analysis.
+## 3. Controlled ablations
 
-The primary evaluation metrics are:
-
-```text
-Accuracy
-Macro-F1
+```bash
+bash scripts/run_all_horizons.sh ablate --device cuda:0
 ```
 
-At the end of five-fold cross-validation, the mean and standard deviation across folds are reported.
+This runs one repeat per outer fold, using the revised validation procedure.
+To run one group only, call:
+```bash
+python run.py ablate --groups factorial --mat-file Data/spilit_full_loop.mat --interval 0-4s --car-drone-ind 1 2 --num-epochs 50 --num-repeats 1 --device cuda:0 --output-dir results/ablations --resume
+```
+Groups: channels, views, factorial, fusion, recurrence. Channel masking
+retains the architecture; the factorial comparison isolates shared–specific
+decomposition and recurrence; mean fusion changes the fusion operation.
+Compare with the corresponding matched full control, not the main-table
+three-repeat mean. See [experiment guide](docs/EXPERIMENTS.md).
 
----
+## 4. Supplementary experiments
 
-## Using EvoDG with Another EEG Dataset
+The commands below reproduce the documented experiment designs, subject to
+verification against the original run configurations. Use separate result
+directories; never reuse test performance to tune a configuration.
 
-For a new dataset, EEG trials should first be converted to the following format:
-
-```text
-[B, T, C]
+**Graph sensitivity and FFT** (illustrative ground condition, 30 epochs, one
+repeat, final checkpoint rather than validation-selected):
+```bash
+python run.py sensitivity --mat-file Data/spilit_full_loop.mat --car-drone-ind 1 --sfreq 50 --num-epochs 30 --num-repeats 1 --device cuda:0 --configs full W5 W20 topk4 topk12 rho025 rho100 tau03 tau10 geom_mix0 geom_mix04 geo_shared geo_branches --output-dir results/M8_sensitivity_car --resume
+python run.py sensitivity --mat-file Data/spilit_full_loop.mat --car-drone-ind 1 --sfreq 50 --num-epochs 30 --num-repeats 1 --device cuda:0 --configs full --local-window-size 40 --output-dir results/FFT40 --resume
+python run.py sensitivity --mat-file Data/spilit_full_loop.mat --car-drone-ind 1 --sfreq 50 --num-epochs 30 --num-repeats 1 --device cuda:0 --configs full --local-window-size 80 --output-dir results/FFT80 --resume
 ```
 
-For example:
-
-```python
-x.shape
-# [batch_size, 100, 19]
+**Composite loss** (ground example, 50 epochs, one repeat, validation selected):
+```bash
+python run.py loss --mat-file Data/spilit_full_loop.mat --car-drone-ind 1 --sfreq 50 --num-epochs 50 --num-repeats 1 --device cuda:0 --output-dir results/loss_analysis --resume
+python run.py collect-loss results/loss_analysis --output results/loss_analysis_for_paper.zip
 ```
 
-The model can then be instantiated as:
-
-```python
-from EEGEvoDualGraphGRU import EEGEvoDualGraphGRU
-
-model = EEGEvoDualGraphGRU(
-    input_dim=19,
-    seq_len=100,
-    num_classes=2,
-    sfreq=100,
-    num_windows=10,
-    node_dim=64,
-    gru_hidden=64,
-    dropout=0.2
-)
+**Graph recurrence / M9** (full EvoDG, both scenarios):
+```bash
+python run.py m9 --model EvoDG --mat-file Data/spilit_full_loop.mat --interval 0-4s --car-drone-ind 1 2 --configs full shuffled_windows --num-epochs 50 --num-repeats 1 --device cuda:0 --output-dir results/m9 --resume
+python run.py event-aligned --mat-file Data/spilit_full_loop.mat --results-dir results/m9 --output-dir results/m9_event_aligned
 ```
+Choose `--num-repeats 3` if repeating the M9 analysis across seeds; do not
+mix results from different budgets. The cue-alignment stage uses the original
+segment index and does not create participant identities. Verify timing
+metadata and the specific horizon before interpreting cue effects.
 
-and called using:
-
-```python
-outputs = model(x)
-
-logits = outputs["fused_logits"]
+**Sanity checks** (all horizons, both scenarios):
+```bash
+bash scripts/run_all_horizons.sh svm
+bash scripts/run_all_horizons.sh shuffle --device cuda:0
 ```
+SVM uses validation selection of C; it is deterministic given the partition.
+The shuffled-label control uses the full EvoDG architecture with the training
+labels permuted and original validation/test labels retained by default.
+It cannot distinguish cue responses from fatigue, drift or elapsed time.
 
-The model additionally exposes the learned connectivity structures:
+## 5. Public FACED benchmark
 
-```python
-outputs["A_shared"]
-outputs["A_temp"]
-outputs["A_freq"]
-outputs["Delta_temp"]
-outputs["Delta_freq"]
-```
+See [FACED instructions](faced/README.md) for the official EmT pipeline,
+model adapters, binary-label verification, prediction metrics and
+computational-cost measurements. EmT-FACED is run separately; it does not use
+the 19-channel local pipeline.
 
-These outputs can be used for subsequent analysis and visualisation of the learned EEG connectivity patterns.
+## 6. Results and recovery
 
-For more detailed representations, use:
+Completed local neural runs save fold metrics, best and latest checkpoints,
+training/validation history, and paired held-out predictions into
+experiment-specific folders. Use `--resume` with identical settings; don't
+run concurrent jobs writing the same directory. Historical fixed-epoch
+sensitivity skips completed folds, whereas revised engines can recover
+committed epochs. Review `complete`, expected run counts and configuration
+before reporting. Local summary metrics are fractions, not percentages;
+the results contain both population SD across repeat-fold runs and SD across
+seed-averaged folds. See [release checklist](docs/RELEASE_CHECKLIST.md) for
+the distinction and other checks required before publication.
 
-```python
-outputs = model(x, return_features=True)
-```
+## Reproducibility and attribution
 
-which additionally returns temporal/frequency node representations, graph embeddings, fused graph features, sequential features, and global EEG embeddings.
-
----
-
-## Notes on the Current Code
-
-Before running the repository, please ensure that the model class name used in the training script matches the class defined in the model file.
-
-The provided model implementation defines:
-
-```python
-EEGEvoDualGraphGRU
-```
-
-Therefore, the model factory should instantiate:
-
-```python
-model = EEGEvoDualGraphGRU(...)
-```
-
-rather than:
-
-```python
-EEGEvoDualGraphGRU_Lite(...)
-```
-
-The filenames should also be standardised to:
-
-```text
-EEGEvoDualGraphGRU.py
-train_eeg_evo_dual_graph.py
-```
-
-so that the imports in the training script work directly.
-
----
-
-
-This implementation was developed for research into EEG-based human hazard awareness and human–autonomy collaboration involving heterogeneous ground and aerial autonomous systems.
+Original model and baseline notices are retained. For third-party source
+provenance and dependencies see [BASELINES.md](docs/BASELINES.md). The
+repository owner should confirm licences and permissions, add the approved
+data-access instructions, citation and final paper reference before release.
+No participant data, fabricated predictions, pre-trained weights or
+unverified historical results are included.

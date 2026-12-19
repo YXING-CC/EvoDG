@@ -1,0 +1,12 @@
+# Install a mutually compatible PyTorch/torch-geometric build first (see README).
+numpy
+scipy
+scikit-learn
+pandas
+matplotlib
+joblib
+einops
+torch
+torch-geometric
+# Optional: mamba-ssm (native EvoBrain CUDA backend; install separately)
+# Optional: torchstat (EISATC), thop (benchmark), and upstream EmT dependencies
